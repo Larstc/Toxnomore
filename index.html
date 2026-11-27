@@ -64,19 +64,20 @@ footer a{color:var(--brand)}
 </style>
 </head>
 <body>
-<header><div class="top"><div><h1>Toxnomore</h1><div class="tag">Testversion 0.3 · kun eksterne kilder</div></div></div></header>
+<header><div class="top"><div><h1>Toxnomore</h1><div class="tag">Testversion 0.4 · kun eksterne kilder</div></div></div></header>
 <main>
   <div class="phases" role="group" aria-label="Livsfase" id="phases"></div>
   <button class="scan" id="scanBtn">Scan stregkode</button>
   <label class="btn photo" for="photo">Eller tag et billede af stregkoden</label>
   <input type="file" id="photo" accept="image/*" capture="environment" class="hide">
+  <input type="file" id="ocrInput" accept="image/*" capture="environment" class="hide">
   <div id="reader"></div>
   <form class="row" id="codeForm" autocomplete="off">
     <input id="code" inputmode="numeric" pattern="[0-9]*" placeholder="Eller indtast stregkode" aria-label="Stregkode">
     <button class="btn" type="submit">Slå op</button>
   </form>
   <details id="manual" style="padding:12px 0;border:0">
-    <summary>Produktet findes ikke? Indsæt ingredienslisten</summary>
+    <summary>Skriv eller ret ingredienslisten</summary>
     <textarea id="manualText" rows="4" placeholder="Fx AQUA, GLYCERIN, PARFUM, LIMONENE …" style="margin-top:8px"></textarea>
     <button class="btn" id="manualBtn" style="margin-top:8px">Tjek ingredienser</button>
   </details>
@@ -91,8 +92,9 @@ footer a{color:var(--brand)}
   </footer>
 </main>
 <div id="reader2"></div>
-<script src="vendor/html5-qrcode.min.js?v=3"></script>
-<script src="rules.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="vendor/html5-qrcode.min.js?v=4"></script>
+<script src="vendor/tesseract/tesseract.min.js?v=4"></script>
+<script src="rules.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@
     get(k, d) { try { const v = localStorage.getItem('tn_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem('tn_' + k, JSON.stringify(v)); } catch (e) { /* ignore */ } }
   };
-  const FIELDS = 'code,product_name,product_name_da,brands,image_front_small_url,ingredients_text,ingredients_text_da,ingredients_text_en,ingredients_tags,additives_tags,categories_tags,labels_tags';
+  const FIELDS = 'code,product_name,product_name_da,product_name_en,product_name_fr,generic_name,brands,image_front_small_url,ingredients_text,ingredients_text_da,ingredients_text_en,ingredients_tags,additives_tags,categories_tags,labels_tags';
   const SOURCES = [
     { kind: 'food', label: 'Open Food Facts', base: 'https://world.openfoodfacts.org' },
     { kind: 'beauty', label: 'Open Beauty Facts', base: 'https://world.openbeautyfacts.org' }
@@ -70,18 +70,35 @@
         const j = await r.json();
         if (j && j.status === 1 && j.product) {
           status('');
-          const origin = { label: s.label, url: `${s.base}/product/${code}` };
-          addHistory(code, j.product);
-          render(j.product, origin);
+          const p = withLocal(code, j.product);
+          const origin = { label: s.label, url: `${s.base}/product/${code}`, kind: s.kind };
+          addHistory(code, p);
+          render(p, origin, code);
           return;
         }
       } catch (e) {
         if (e.name === 'AbortError') { status('Opslaget tog for lang tid. Prøv igen.'); return; }
       }
     }
-    status('Produktet ' + code + ' findes ikke i Open Food Facts eller Open Beauty Facts endnu. Indsæt ingredienslisten herunder i stedet.');
-    $('manual').open = true;
+    status('');
+    const stub = withLocal(code, { product_name: 'Ukendt vare (' + code + ')', _missing: true });
+    if (stub._local) addHistory(code, stub);
+    render(stub, null, code);
   }
+
+  // Ingredienslister fra brugerens egne fotos gemmes på stregkoden – kun på denne telefon.
+  function withLocal(code, p) {
+    const has = p.ingredients_text_da || p.ingredients_text_en || p.ingredients_text;
+    const saved = store.get('ingr', {})[code];
+    if (!has && saved) return Object.assign({}, p, { ingredients_text: saved, _local: true });
+    return p;
+  }
+  function saveLocal(code, text) {
+    const all = store.get('ingr', {});
+    all[code] = text;
+    store.set('ingr', all);
+  }
+  const nameOf = p => p.product_name_da || p.product_name || p.product_name_en || p.product_name_fr || p.generic_name || (p.brands ? p.brands + ' (uden navn)' : 'Ukendt produkt');
 
   // ---------- visning ----------
   function srcHtml(sources) {
@@ -94,16 +111,18 @@
     return list.length ? `<div class="sec"><h3>${esc(title)}</h3>${list.map(findHtml).join('')}</div>` : '';
   }
 
-  function render(product, origin) {
-    last = { product, origin };
+  function render(product, origin, code) {
+    last = { product, origin, code: code || null };
     const ev = R.evaluate(product, phase, data);
-    const name = product.product_name_da || product.product_name || 'Ukendt produkt';
+    const name = nameOf(product);
     const ingr = product.ingredients_text_da || product.ingredients_text_en || product.ingredients_text || '';
     const total = ev.phase.length + ev.cosmetics.length + ev.additives.length;
     const img = product.image_front_small_url && /^https:\/\//.test(product.image_front_small_url)
       ? `<img src="${esc(product.image_front_small_url)}" alt="">` : '';
     const notes = [];
-    if (!ingr) notes.push('Ingredienslisten mangler for dette produkt, så kun kategori-baserede råd kan vises.');
+    if (product._missing && !ingr) notes.push('Varen findes ikke i Open Food Facts eller Open Beauty Facts. Tag et billede af ingredienslisten, så tjekker vi den.');
+    else if (!ingr) notes.push('Ingredienslisten mangler hos ' + (origin ? origin.label : 'kilden') + '. Tag et billede af den, så tjekker vi den.');
+    if (product._local) notes.push('Ingredienslisten er aflæst fra dit eget foto og gemt på denne telefon.');
     if (!ev.meta.cosingLoaded) notes.push('CosIng-data er ikke indlæst, så EU-kosmetikregler er ikke tjekket.');
     $('result').innerHTML = `<article class="card">
       <div class="prod">${img}<div><h2>${esc(name)}</h2><div class="muted">${esc(product.brands || '')}${origin ? ` · <a href="${esc(origin.url)}" target="_blank" rel="noopener">${esc(origin.label)}</a>` : ''}</div>
@@ -114,6 +133,8 @@
       ${total ? '' : '<div class="none">Ingen bemærkninger fra vores kilder.</div>'}
       ${notes.map(n => `<div class="sec muted">${esc(n)}</div>`).join('')}
       ${ingr ? `<details><summary>Ingrediensliste</summary><p class="ingr">${esc(ingr)}</p></details>` : ''}
+      ${code ? `<div class="sec"><label class="btn photo" for="ocrInput" style="margin-top:0">${ingr ? 'Ret ingredienslisten med et foto' : 'Tag billede af ingredienslisten'}</label>
+        ${origin && !ingr ? `<div class="src" style="margin-top:8px">Hjælp andre: <a href="${esc(origin.url)}" target="_blank" rel="noopener">tilføj ingredienserne hos ${esc(origin.label)}</a></div>` : ''}</div>` : ''}
     </article>`;
     $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -121,7 +142,7 @@
   // ---------- historik ----------
   function addHistory(code, p) {
     const h = store.get('hist', []).filter(x => x.code !== code);
-    h.unshift({ code, name: p.product_name_da || p.product_name || code, brand: p.brands || '' });
+    h.unshift({ code, name: nameOf(p), brand: p.brands || '' });
     store.set('hist', h.slice(0, 10));
     renderHistory();
   }
@@ -192,7 +213,56 @@
     const t = $('manualText').value.trim();
     if (!t) return;
     status('');
-    render({ product_name: 'Indtastet ingrediensliste', ingredients_text: t }, null);
+    if (last && last.code) {
+      saveLocal(last.code, t);
+      const p = Object.assign({}, last.product, { ingredients_text: t, ingredients_text_da: t, ingredients_text_en: '', _local: true });
+      addHistory(last.code, p);
+      render(p, last.origin, last.code);
+    } else {
+      render({ product_name: 'Indtastet ingrediensliste', ingredients_text: t }, null, null);
+    }
+  });
+
+  // ---------- aflæsning af ingrediensliste fra foto (Tesseract, kører på telefonen) ----------
+  let ocrWorker = null;
+  async function getWorker() {
+    if (ocrWorker) return ocrWorker;
+    const base = new URL('vendor/tesseract/', location.href).href;
+    ocrWorker = await Tesseract.createWorker(['dan', 'eng'], 1, {
+      workerPath: base + 'worker.min.js',
+      corePath: base + 'core/',
+      langPath: base + 'lang',
+      gzip: true,
+      logger: m => { if (m.status === 'recognizing text') status('Aflæser tekst … ' + Math.round((m.progress || 0) * 100) + ' %'); }
+    });
+    return ocrWorker;
+  }
+  function cleanOcr(t) {
+    return String(t)
+      .replace(/-\n(?=\p{Ll})/gu, '')
+      .replace(/\s*\n\s*/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/^.*?(ingredien[st]er|ingredients|ingrediensa?|innehåll|innehåller|sammensetning)\s*[:.]?\s*/iu, '')
+      .trim();
+  }
+  $('ocrInput').addEventListener('change', async e => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!window.Tesseract) { status('Tekstgenkendelsen kunne ikke indlæses. Skriv ingredienserne i feltet i stedet.'); $('manual').open = true; return; }
+    status('Henter tekstgenkendelse … (første gang tager det 10-30 sekunder)');
+    try {
+      const w = await getWorker();
+      const { data: d } = await w.recognize(file);
+      const text = cleanOcr(d.text || '');
+      $('manual').open = true;
+      $('manualText').value = text;
+      $('manual').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      status(text ? 'Tjek og ret teksten (aflæsningen er ikke perfekt), og tryk "Tjek ingredienser".' : 'Der blev ikke fundet tekst på billedet. Tag billedet tæt på, skarpt og med godt lys.');
+    } catch (err) {
+      status('Tekstgenkendelsen fejlede (' + (err && err.message ? err.message : err) + '). Skriv ingredienserne i feltet i stedet.');
+      $('manual').open = true;
+    }
   });
 
   renderPhases();

@@ -90,6 +90,23 @@
     }
   ];
 
+  // Ordlister (da/sv/no/en) til ingredienslister uden Open Food Facts-tags, fx fra foto.
+  // Kun regler, der bygger på en ingrediens. Regler om produkttype kræver kategorier.
+  const TEXT_WORDS = {
+    honning: /(^|[^\p{L}])(honning|honung|honey)([^\p{L}]|$)/iu,
+    lakrids: /(^|[^\p{L}])(lakrids|lakris|lakrits|liquorice|licorice|glycyrrhiz)/iu,
+    koffein: /(^|[^\p{L}])(koffein|caffeine|kaffe|coffee)/iu,
+    tun: /(^|[^\p{L}])(tun|tunfisk|tonfisk|tuna)([^\p{L}]|$)/iu
+  };
+
+  function eNumbers(text) {
+    const out = new Set();
+    const re = /(^|[^\p{L}\d])E\s?-?(\d{3,4})([a-d]|i{1,3}|iv|v)?(?![\d])/giu;
+    let m;
+    while ((m = re.exec(String(text || '')))) out.add('en:e' + m[2] + (m[3] ? m[3].toLowerCase() : ''));
+    return [...out];
+  }
+
   const RISK_DA = { high: 'Høj risiko for overeksponering', moderate: 'Moderat risiko for overeksponering' };
 
   // Kosmetik: split en INCI-liste i ingredienser.
@@ -106,8 +123,10 @@
     const out = { phase: [], cosmetics: [], additives: [], meta: { cosingLoaded: !!(data && data.cosing), additivesLoaded: !!(data && data.additives) } };
     if (!product) return out;
 
+    const text = product.ingredients_text_da || product.ingredients_text_en || product.ingredients_text || '';
     for (const r of FOOD_RULES) {
-      if (phase !== 'ingen' && r.phases.includes(phase) && r.match(product)) {
+      const byText = TEXT_WORDS[r.id] && text && TEXT_WORDS[r.id].test(text);
+      if (phase !== 'ingen' && r.phases.includes(phase) && (r.match(product) || byText)) {
         out.phase.push({ id: r.id, text: r.text, sources: r.sources });
       }
     }
@@ -115,8 +134,10 @@
     // EFSA-vurderinger af tilsætningsstoffer (via Open Food Facts)
     if (data && data.additives) {
       const seen = new Set();
-      for (const t of tags(product, 'additives')) {
-        const a = data.additives[t];
+      const all = tags(product, 'additives').concat(eNumbers(text));
+      for (const t0 of all) {
+        let t = t0, a = data.additives[t];
+        if (!a && /[a-z]$/.test(t)) { t = t.replace(/(i{1,3}|iv|v|[a-d])$/, ''); a = data.additives[t]; }
         if (!a || seen.has(t)) continue;
         seen.add(t);
         if (a.risk === 'high' || a.risk === 'moderate') {
@@ -144,7 +165,7 @@
     return out;
   }
 
-  const api = { PHASES, SRC, FOOD_RULES, evaluate, splitInci };
+  const api = { PHASES, SRC, FOOD_RULES, evaluate, splitInci, eNumbers };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TNRules = api;
 })(this);
