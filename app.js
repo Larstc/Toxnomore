@@ -237,12 +237,31 @@
     });
     return ocrWorker;
   }
+  // Retter billedets rotation (EXIF), skalerer ned og øger kontrasten – det hjælper tekstgenkendelsen meget.
+  async function prepImage(file) {
+    let bmp;
+    try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { return file; }
+    const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+    const x = c.getContext('2d');
+    x.drawImage(bmp, 0, 0, c.width, c.height);
+    const im = x.getImageData(0, 0, c.width, c.height), px = im.data;
+    let lo = 255, hi = 0;
+    const g = new Uint8ClampedArray(px.length / 4);
+    for (let i = 0, j = 0; i < px.length; i += 4, j++) { const v = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]; g[j] = v; if (v < lo) lo = v; if (v > hi) hi = v; }
+    const span = Math.max(1, hi - lo);
+    for (let i = 0, j = 0; i < px.length; i += 4, j++) { const v = (g[j] - lo) * 255 / span; px[i] = px[i + 1] = px[i + 2] = v; }
+    x.putImageData(im, 0, 0);
+    return c;
+  }
   function cleanOcr(t) {
     return String(t)
       .replace(/-\n(?=\p{Ll})/gu, '')
       .replace(/\s*\n\s*/g, ' ')
       .replace(/\s{2,}/g, ' ')
       .replace(/^.*?(ingredien[st]er|ingredients|ingrediensa?|innehåll|innehåller|sammensetning)\s*[:.]?\s*/iu, '')
+      .replace(/^(.{20,}?[a-z0-9)\]])\.(\s|$).*$/iu, '$1.')
       .trim();
   }
   $('ocrInput').addEventListener('change', async e => {
@@ -253,7 +272,8 @@
     status('Henter tekstgenkendelse … (første gang tager det 10-30 sekunder)');
     try {
       const w = await getWorker();
-      const { data: d } = await w.recognize(file);
+      const img = await prepImage(file);
+      const { data: d } = await w.recognize(img);
       const text = cleanOcr(d.text || '');
       $('manual').open = true;
       $('manualText').value = text;
