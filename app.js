@@ -105,6 +105,13 @@
     return sources.map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>`).join(' · ');
   }
   function findHtml(f) {
+    if (f.childEn) {
+      return `<div class="find"><p>${esc(f.text)}</p>
+        ${f.childDa.map(t => `<p class="kid">${esc(t)}</p>`).join('')}
+        <div class="cond">EU's ordlyd: ${f.childEn.map(esc).join(' · ')}</div>
+        <details class="more"><summary>Alle EU-betingelser</summary><div class="cond">${esc(f.conditions)}</div></details>
+        <div class="src">Kilde: ${srcHtml(f.sources)}</div></div>`;
+    }
     return `<div class="find"><p>${esc(f.text)}</p>${f.conditions ? `<div class="cond">${esc(f.conditions)}</div>` : ''}<div class="src">Kilde: ${srcHtml(f.sources)}</div></div>`;
   }
   function section(title, list) {
@@ -116,7 +123,7 @@
     const ev = R.evaluate(product, phase, data);
     const name = nameOf(product);
     const ingr = product.ingredients_text_da || product.ingredients_text_en || product.ingredients_text || '';
-    const total = ev.phase.length + ev.cosmetics.length + ev.additives.length;
+    const total = ev.phase.length + ev.children.length + ev.cosmetics.length + ev.additives.length;
     const img = product.image_front_small_url && /^https:\/\//.test(product.image_front_small_url)
       ? `<img src="${esc(product.image_front_small_url)}" alt="">` : '';
     const notes = [];
@@ -128,6 +135,7 @@
       <div class="prod">${img}<div><h2>${esc(name)}</h2><div class="muted">${esc(product.brands || '')}${origin ? ` · <a href="${esc(origin.url)}" target="_blank" rel="noopener">${esc(origin.label)}</a>` : ''}</div>
       <div class="muted">Vist for: ${esc(R.PHASES[phase])}</div></div></div>
       ${section('Råd for din livsfase', ev.phase)}
+      ${section('EU-regler om børn i kosmetik', ev.children)}
       ${section('EU-regler for kosmetik', ev.cosmetics)}
       ${section('Tilsætningsstoffer (EFSA-vurdering)', ev.additives)}
       ${total ? '' : '<div class="none">Ingen bemærkninger fra vores kilder.</div>'}

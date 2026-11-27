@@ -48,6 +48,27 @@ def norm_name(s):
     return s
 
 
+CHILD_RE = re.compile(r'(child|infant|nappy|bab(y|ies)|toddler)', re.I)
+
+
+STRONG_CHILD = re.compile(r"(not to be used|nappy|under (three|\d+)|below \d+|between \d+ months|aged \d+|years and younger|frequent use by children|intended (to be used )?for children|baby wipes|contra-indicated for children|do not use on)", re.I)
+
+
+def child_rules(cond):
+    """Udtrækker EU's egne sætninger om børn (fx 'Not to be used in products for children under 3 years of age').
+    Den generelle advarsel 'Keep out of reach of children' tages ikke med – den siger intet om brug på børn."""
+    out = []
+    for seg in re.split(r'\s*\|\s*|(?<=[.;])\s+|\s(?=\([a-z]\)\s)', cond):
+        seg = seg.strip()
+        if ':' in seg[:60]:
+            seg = re.sub(r'^[^:]{3,60}:\s*', '', seg)
+        seg = re.sub(r'keep out of reach of children', '', seg, flags=re.I)
+        seg = re.sub(r'\s+', ' ', seg).strip(' .')
+        if CHILD_RE.search(seg) and STRONG_CHILD.search(seg) and 8 < len(seg) < 300 and seg not in out:
+            out.append(seg)
+    return out[:4]
+
+
 def parse_cosing_csv(text, annex):
     rows = list(csv.reader(io.StringIO(text)))
     # Find headerrækken (eksporten kan have indledende linjer)
@@ -71,14 +92,18 @@ def parse_cosing_csv(text, annex):
         row = row + [''] * (len(header) - len(row))
         names = set()
         for ci in name_cols:
-            for part in re.split(r'[\n;]|\s{2,}|\s/\s', row[ci]):
+            # INCI-kolonnerne kan have flere navne adskilt af komma ("BUTYLPARABEN,PROPYLPARABEN");
+            # kemiske navne må ikke deles ved komma (fx "2,4-..." eller "..., THEIR SALTS").
+            inci_col = any(k in low[ci] for k in ('glossary', 'identified', 'inci'))
+            splitter = r'[\n;]|\s{2,}|\s/\s|,(?![\d\s]*\d)' if inci_col else r'[\n;]|\s{2,}|\s/\s'
+            for part in re.split(splitter, row[ci]):
                 n = norm_name(part)
                 if 2 < len(n) < 120 and not n.startswith('HTTP'):
                     names.add(n)
         if not names:
             continue
         cond = ' | '.join('%s: %s' % (header[ci], re.sub(r'\s+', ' ', row[ci]).strip()) for ci in cond_cols if row[ci].strip())
-        entries.append({'annex': annex, 'ref': row[ref_col].strip(), 'names': sorted(names), 'conditions': cond[:600]})
+        entries.append({'annex': annex, 'ref': row[ref_col].strip(), 'names': sorted(names), 'conditions': cond[:600], 'child': child_rules(cond)})
     return entries
 
 
@@ -123,18 +148,21 @@ def build_dictionary(local_dir=None, obf_file=None):
 
 def build_cosing(local_dir=None):
     entries = []
-    for annex in ('II', 'III'):
+    for annex in ('II', 'III', 'V'):
         raw = annex_raw(annex, local_dir)
         part = parse_cosing_csv(decode(raw), annex)
         print('CosIng bilag %s: %d poster' % (annex, len(part)))
-        if len(part) < 10:
+        if len(part) < (10 if annex != 'V' else 20):
             raise ValueError('For få poster i bilag %s' % annex)
         entries.extend(part)
     index = {}
     for i, e in enumerate(entries):
         for n in e.pop('names'):
             index.setdefault(n, []).append(i)
-    return {'source': 'EU CosIng (bilag II og III)', 'entries': entries, 'index': index}
+    for e in entries:
+        if not e['child']:
+            e.pop('child')
+    return {'source': 'EU CosIng (bilag II, III og V)', 'entries': entries, 'index': index}
 
 
 def build_additives(local_file=None):

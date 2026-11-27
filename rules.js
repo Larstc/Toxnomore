@@ -107,6 +107,20 @@
     return [...out];
   }
 
+  // Danske gengivelser af EU's faste formuleringer. Kun ordret oversættelse af kendte vendinger; ellers vises EU's originaltekst.
+  const CHILD_DA = [
+    [/not to be used in leave-on products designed for application on the nappy area of children under (three|\d+) years/i, m => `Må ikke bruges i produkter, der bliver på huden i bleområdet, til børn under ${n(m[1])} år`],
+    [/not to be used in toothpaste intended for children under (three|\d+) years/i, m => `Må ikke bruges i tandpasta til børn under ${n(m[1])} år`],
+    [/not to be used (?:in (?:products|preparations) )?for children under (three|\d+) years/i, m => `Må ikke bruges i produkter til børn under ${n(m[1])} år`],
+    [/frequent use by children is not advisable/i, () => 'Hyppig brug til børn frarådes'],
+    [/baby wipes/i, () => 'Særlige grænser for vådservietter og produkter til bleområdet']
+  ];
+  function n(x) { return /three/i.test(x) ? '3' : x; }
+  function childDa(t) {
+    for (const [re, f] of CHILD_DA) { const m = t.match(re); if (m) return f(m); }
+    return '';
+  }
+
   const RISK_DA = { high: 'Høj risiko for overeksponering', moderate: 'Moderat risiko for overeksponering' };
 
   // Kosmetik: split en INCI-liste i ingredienser.
@@ -120,7 +134,7 @@
   }
 
   function evaluate(product, phase, data) {
-    const out = { phase: [], cosmetics: [], additives: [], meta: { cosingLoaded: !!(data && data.cosing), additivesLoaded: !!(data && data.additives) } };
+    const out = { phase: [], children: [], cosmetics: [], additives: [], meta: { cosingLoaded: !!(data && data.cosing), additivesLoaded: !!(data && data.additives) } };
     if (!product) return out;
 
     const text = product.ingredients_text_da || product.ingredients_text_en || product.ingredients_text || '';
@@ -149,23 +163,38 @@
     // EU-kosmetikregler (CosIng bilag II/III)
     if (data && data.cosing) {
       const names = splitInci(product.ingredients_text_da || product.ingredients_text_en || product.ingredients_text);
-      const seen = new Set();
+      const seen = new Map();
       for (const n of names) {
         const ids = data.cosing.index[n];
         if (!ids) continue;
         for (const id of ids) {
-          if (seen.has(id)) continue;
-          seen.add(id);
+          if (seen.has(id)) {
+            const prev = seen.get(id);
+            if (prev && !prev.ingredients.includes(n)) { prev.ingredients.push(n); prev.text = prev.ingredients.join(', ') + prev.text.slice(prev.text.indexOf(':')); }
+            continue;
+          }
+          seen.set(id, null);
           const e = data.cosing.entries[id];
-          const label = e.annex === 'II' ? 'Forbudt i kosmetik i EU (bilag II)' : 'Begrænset brug i kosmetik i EU (bilag III)';
-          out.cosmetics.push({ id: 'cosing-' + id, ingredient: n, text: n + ': ' + label + (e.ref ? ', nr. ' + e.ref : ''), conditions: e.conditions || '', sources: [SRC.cosing] });
+          const kid = (phase === 'baby' || phase === 'barn') && e.child && e.child.length;
+          if (e.annex === 'V' && !kid) continue; // tilladte konserveringsmidler vises kun, når EU har en betingelse om børn
+          const label = e.annex === 'II' ? 'Forbudt i kosmetik i EU (bilag II)'
+            : e.annex === 'III' ? 'Begrænset brug i kosmetik i EU (bilag III)'
+            : 'Tilladt konserveringsmiddel med EU-betingelser (bilag V)';
+          const f = { id: 'cosing-' + id, ingredient: n, ingredients: [n], text: n + ': ' + label + (e.ref ? ', nr. ' + e.ref : ''), conditions: e.conditions || '', sources: [SRC.cosing] };
+          seen.set(id, f);
+          if (kid) {
+            const da = [...new Set(e.child.map(childDa).filter(Boolean))];
+            out.children.push(Object.assign(f, { childDa: da, childEn: e.child }));
+          } else {
+            out.cosmetics.push(f);
+          }
         }
       }
     }
     return out;
   }
 
-  const api = { PHASES, SRC, FOOD_RULES, evaluate, splitInci, eNumbers };
+  const api = { PHASES, SRC, FOOD_RULES, evaluate, splitInci, eNumbers, childDa };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TNRules = api;
 })(this);
