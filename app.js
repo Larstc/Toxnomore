@@ -213,6 +213,7 @@
     const t = $('manualText').value.trim();
     if (!t) return;
     status('');
+    $('corrections').classList.add('hide');
     if (last && last.code) {
       saveLocal(last.code, t);
       const p = Object.assign({}, last.product, { ingredients_text: t, ingredients_text_da: t, ingredients_text_en: '', _local: true });
@@ -237,22 +238,17 @@
     });
     return ocrWorker;
   }
-  // Retter billedets rotation (EXIF), skalerer ned og øger kontrasten – det hjælper tekstgenkendelsen meget.
-  async function prepImage(file) {
-    let bmp;
-    try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { return file; }
-    const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+  // Retter billedets rotation (EXIF) og skalerer til ca. 2200 px. Farver beholdes – test viste, at gråtone/kontrast gav dårligere aflæsning.
+  async function prepImage(src) {
+    let bmp = src;
+    if (!(src instanceof HTMLCanvasElement)) {
+      try { bmp = await createImageBitmap(src, { imageOrientation: 'from-image' }); } catch (e) { return src; }
+    }
+    const scale = Math.min(2.5, 2200 / Math.max(bmp.width, bmp.height));
     const c = document.createElement('canvas');
     c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
     const x = c.getContext('2d');
     x.drawImage(bmp, 0, 0, c.width, c.height);
-    const im = x.getImageData(0, 0, c.width, c.height), px = im.data;
-    let lo = 255, hi = 0;
-    const g = new Uint8ClampedArray(px.length / 4);
-    for (let i = 0, j = 0; i < px.length; i += 4, j++) { const v = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]; g[j] = v; if (v < lo) lo = v; if (v > hi) hi = v; }
-    const span = Math.max(1, hi - lo);
-    for (let i = 0, j = 0; i < px.length; i += 4, j++) { const v = (g[j] - lo) * 255 / span; px[i] = px[i + 1] = px[i + 2] = v; }
-    x.putImageData(im, 0, 0);
     return c;
   }
   function cleanOcr(t) {
@@ -264,26 +260,115 @@
       .replace(/^(.{20,}?[a-z0-9)\]])\.(\s|$).*$/iu, '$1.')
       .trim();
   }
-  $('ocrInput').addEventListener('change', async e => {
+  // ---------- beskæring ----------
+  let cropper = null, cropUrl = null;
+  function closeCrop() {
+    if (cropper) { cropper.destroy(); cropper = null; }
+    if (cropUrl) { URL.revokeObjectURL(cropUrl); cropUrl = null; }
+    $('cropModal').classList.add('hide');
+    document.body.style.overflow = '';
+  }
+  $('ocrInput').addEventListener('change', e => {
     const file = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!file) return;
+    if (!window.Cropper) { runOcr(file); return; }
+    cropUrl = URL.createObjectURL(file);
+    const img = $('cropImg');
+    img.onload = () => {
+      cropper = new Cropper(img, { viewMode: 1, autoCropArea: 1, dragMode: 'move', background: false, zoomOnWheel: false, checkOrientation: true });
+    };
+    img.src = cropUrl;
+    $('cropModal').classList.remove('hide');
+    document.body.style.overflow = 'hidden';
+  });
+  $('cropCancel').addEventListener('click', closeCrop);
+  $('cropOk').addEventListener('click', () => {
+    const c = cropper ? cropper.getCroppedCanvas({ maxWidth: 2400, maxHeight: 2400, imageSmoothingQuality: 'high' }) : null;
+    closeCrop();
+    if (c) runOcr(c);
+  });
+
+  // ---------- ordbog til at rette fejllæsninger ----------
+  let dict = null;
+  async function loadDict() {
+    if (dict) return dict;
+    try {
+      const r = await fetch('data/inci_dict.json', { cache: 'no-cache' });
+      if (r.ok) {
+        const j = await r.json();
+        const byLen = new Map();
+        for (const n of j.names) { const k = n.length; if (!byLen.has(k)) byLen.set(k, []); byLen.get(k).push(n); }
+        dict = { set: new Set(j.names), byLen };
+      }
+    } catch (e) { /* ingen ordbog */ }
+    return dict;
+  }
+  function lev(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      let best = i;
+      for (let j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (cur[j] < best) best = cur[j];
+      }
+      if (best > max) return max + 1;
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  // Retter kun et ord til et kendt INCI-navn, hvis der er ét klart bedste bud.
+  // Retter aldrig HEN TIL et reguleret stof med mere end 1 tegns forskel, så appen ikke opfinder fund.
+  function correct(text) {
+    if (!dict) return { text, changes: [] };
+    const changes = [];
+    const parts = text.split(/(,\s*)/);
+    for (let i = 0; i < parts.length; i += 2) {
+      const raw = parts[i];
+      const tail = (raw.match(/[.\s]*$/) || [''])[0];
+      const core = raw.slice(0, raw.length - tail.length).trim();
+      const up = core.toUpperCase().replace(/\s+/g, ' ');
+      if (up.length < 4 || dict.set.has(up) || !/[A-Z]{3}/.test(up)) continue;
+      const max = Math.min(3, Math.floor(up.length / 6) + 1);
+      let best = null, bestD = max + 1, tie = false;
+      for (let L = up.length - max; L <= up.length + max; L++) {
+        for (const n of dict.byLen.get(L) || []) {
+          const d = lev(up, n, max);
+          if (d < bestD) { best = n; bestD = d; tie = false; } else if (d === bestD && n !== best) tie = true;
+        }
+      }
+      if (!best || tie || bestD > max) continue;
+      const regulated = data.cosing && data.cosing.index[best];
+      if (regulated && bestD > 1) continue;
+      changes.push({ from: core, to: best });
+      parts[i] = best + tail;
+    }
+    return { text: parts.join(''), changes };
+  }
+
+  async function runOcr(img) {
     if (!window.Tesseract) { status('Tekstgenkendelsen kunne ikke indlæses. Skriv ingredienserne i feltet i stedet.'); $('manual').open = true; return; }
     status('Henter tekstgenkendelse … (første gang tager det 10-30 sekunder)');
     try {
-      const w = await getWorker();
-      const img = await prepImage(file);
-      const { data: d } = await w.recognize(img);
-      const text = cleanOcr(d.text || '');
+      const [w] = await Promise.all([getWorker(), loadDict()]);
+      const prepared = await prepImage(img);
+      const { data: d } = await w.recognize(prepared);
+      const res = correct(cleanOcr(d.text || ''));
       $('manual').open = true;
-      $('manualText').value = text;
+      $('manualText').value = res.text;
+      $('corrections').innerHTML = res.changes.length
+        ? '<strong>Rettet efter EU\'s og Open Beauty Facts\' ingrediensnavne:</strong> ' + res.changes.map(c => `${esc(c.from)} → ${esc(c.to)}`).join(' · ')
+        : '';
+      $('corrections').classList.toggle('hide', !res.changes.length);
       $('manual').scrollIntoView({ behavior: 'smooth', block: 'start' });
-      status(text ? 'Tjek og ret teksten (aflæsningen er ikke perfekt), og tryk "Tjek ingredienser".' : 'Der blev ikke fundet tekst på billedet. Tag billedet tæt på, skarpt og med godt lys.');
+      status(res.text ? 'Tjek og ret teksten, og tryk "Tjek ingredienser".' : 'Der blev ikke fundet tekst på billedet. Tag billedet tæt på, skarpt og med godt lys.');
     } catch (err) {
       status('Tekstgenkendelsen fejlede (' + (err && err.message ? err.message : err) + '). Skriv ingredienserne i feltet i stedet.');
       $('manual').open = true;
     }
-  });
+  }
 
   renderPhases();
   renderHistory();

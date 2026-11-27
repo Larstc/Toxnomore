@@ -21,6 +21,7 @@ DATA = os.path.join(ROOT, 'data')
 UA = 'Toxnomore/0.1 (test; github.com/Larstc/toxnomore)'
 COSING_URL = 'https://api.tech.ec.europa.eu/cosing20/1.0/api/annexes/{annex}/export-csv'
 ADDITIVES_URL = 'https://static.openfoodfacts.org/data/taxonomies/additives.json'
+OBF_INGR_URL = 'https://static.openbeautyfacts.org/data/taxonomies/ingredients.json'
 
 NAME_HINTS = ('chemical name', 'inn', 'glossary', 'identified', 'inci', 'name of common')
 COND_HINTS = ('product type', 'maximum concentration', 'other', 'wording of conditions')
@@ -70,7 +71,7 @@ def parse_cosing_csv(text, annex):
         row = row + [''] * (len(header) - len(row))
         names = set()
         for ci in name_cols:
-            for part in re.split(r'[\n;]|\s{2,}', row[ci]):
+            for part in re.split(r'[\n;]|\s{2,}|\s/\s', row[ci]):
                 n = norm_name(part)
                 if 2 < len(n) < 120 and not n.startswith('HTTP'):
                     names.add(n)
@@ -81,14 +82,49 @@ def parse_cosing_csv(text, annex):
     return entries
 
 
+def annex_raw(annex, local_dir):
+    if local_dir:
+        with open(os.path.join(local_dir, 'annex_%s.csv' % annex), 'rb') as f:
+            return f.read()
+    return fetch(COSING_URL.format(annex=annex))
+
+
+def build_dictionary(local_dir=None, obf_file=None):
+    """Ordbog over kendte INCI-navne til at rette fejllæsninger. Kilder: CosIng bilag II-VI + Open Beauty Facts' ingredienstaxonomy."""
+    names = set()
+    for annex in ('II', 'III', 'IV', 'V', 'VI'):
+        try:
+            for e in parse_cosing_csv(decode(annex_raw(annex, local_dir)), annex):
+                names.update(e['names'])
+        except Exception as ex:
+            print('Ordbog: bilag %s sprunget over: %s' % (annex, ex), file=sys.stderr)
+    n_cosing = len(names)
+    try:
+        if obf_file:
+            with open(obf_file, 'rb') as f:
+                tax = json.loads(f.read())
+        else:
+            tax = json.loads(fetch(OBF_INGR_URL))
+        for tag, props in tax.items():
+            nm = (props.get('name') or {}) if isinstance(props, dict) else {}
+            for v in (nm.get('en'), tag.split(':', 1)[-1].replace('-', ' ') if tag.startswith('en:') else None):
+                if v:
+                    n = norm_name(v)
+                    if 2 < len(n) < 60 and re.fullmatch(r"[A-Z0-9 ,.'\-/()+&]+", n):
+                        names.add(n)
+    except Exception as ex:
+        print('Ordbog: Open Beauty Facts sprunget over: %s' % ex, file=sys.stderr)
+    out = sorted(n for n in names if len(n) <= 60)
+    print('Ordbog: %d navne (%d fra CosIng)' % (len(out), n_cosing))
+    if len(out) < 100:
+        raise ValueError('For lille ordbog')
+    return {'source': 'EU CosIng bilag II-VI + Open Beauty Facts ingredienstaxonomy', 'names': out}
+
+
 def build_cosing(local_dir=None):
     entries = []
     for annex in ('II', 'III'):
-        if local_dir:
-            with open(os.path.join(local_dir, 'annex_%s.csv' % annex), 'rb') as f:
-                raw = f.read()
-        else:
-            raw = fetch(COSING_URL.format(annex=annex))
+        raw = annex_raw(annex, local_dir)
         part = parse_cosing_csv(decode(raw), annex)
         print('CosIng bilag %s: %d poster' % (annex, len(part)))
         if len(part) < 10:
@@ -142,11 +178,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--cosing-dir')
     ap.add_argument('--additives-file')
+    ap.add_argument('--obf-file')
+    ap.add_argument('--only', help='kommasepareret: cosing,additives,dictionary')
     a = ap.parse_args()
     ok = True
-    for fname, fn, arg in (('cosing.json', build_cosing, a.cosing_dir), ('additives.json', build_additives, a.additives_file)):
+    jobs = (('cosing', 'cosing.json', lambda: build_cosing(a.cosing_dir)),
+            ('additives', 'additives.json', lambda: build_additives(a.additives_file)),
+            ('dictionary', 'inci_dict.json', lambda: build_dictionary(a.cosing_dir, a.obf_file)))
+    only = set((a.only or 'cosing,additives,dictionary').split(','))
+    for key, fname, fn in jobs:
+        if key not in only:
+            continue
         try:
-            write(fname, fn(arg))
+            write(fname, fn())
         except Exception as e:  # behold eksisterende fil
             ok = False
             print('ADVARSEL: %s blev ikke opdateret: %s' % (fname, e), file=sys.stderr)
