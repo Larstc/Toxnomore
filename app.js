@@ -140,17 +140,19 @@
     if (scanner) { try { await scanner.stop(); } catch (e) { /* ignore */ } try { scanner.clear(); } catch (e) { /* ignore */ } }
     scanner = null;
     $('reader').innerHTML = '';
+    $('reader').classList.remove('on');
     $('scanBtn').textContent = 'Scan stregkode';
   }
   $('scanBtn').addEventListener('click', async () => {
     if (scanner) { await stopScan(); return; }
     if (!window.Html5Qrcode) { status('Scanneren kunne ikke indlæses. Indtast stregkoden i stedet.'); return; }
     const F = window.Html5QrcodeSupportedFormats;
+    $('reader').classList.add('on');
     scanner = new Html5Qrcode('reader', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E], verbose: false });
     $('scanBtn').textContent = 'Stop scanning';
     status('Peg kameraet mod stregkoden.');
     try {
-      await scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => ({ width: Math.min(300, w * 0.85), height: Math.min(160, h * 0.5) }) },
+      await scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => ({ width: Math.max(200, Math.min(320, Math.floor((w || 320) * 0.85))), height: Math.max(100, Math.min(160, Math.floor((h || 240) * 0.5))) }) },
         async text => { await stopScan(); $('code').value = text; lookup(text); }, () => {});
     } catch (e) {
       await stopScan();
