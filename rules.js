@@ -1,0 +1,150 @@
+// Toxnomore – regler. Appen laver INGEN egne vurderinger:
+// hvert fund er en gengivelse af en ekstern kilde med link.
+(function (root) {
+  'use strict';
+
+  const PHASES = {
+    gravid: 'Gravid',
+    baby: 'Baby 0-12 mdr.',
+    barn: 'Barn 1-3 år',
+    ingen: 'Ingen profil'
+  };
+
+  const SRC = {
+    sundhedGravid: { name: 'sundhed.dk – Kost og graviditet', url: 'https://www.sundhed.dk/borger/patienthaandbogen/graviditet/graviditet-foedsel-barsel/levevis-i-graviditeten/graviditet-og-kost/' },
+    sstSundeVaner: { name: 'Sundhedsstyrelsen – Sunde vaner før, under og efter graviditet (2022)', url: 'https://sst.dk/-/media/Udgivelser/2022/Foerste-1000-dage/Sunde_vaner_8_-udgave-2022.ashx' },
+    mtLakris: { name: 'Mattilsynet – Gravide bør ikke spise mye lakris', url: 'https://mattilsynet.no/mat-og-drikke/forbrukere/gravide-bor-ikke-spise-mye-lakris' },
+    mtIngefaer: { name: 'Mattilsynet – Gravide bør unngå ingefærshots og kosttilskudd med ingefær', url: 'https://mattilsynet.no/mat-og-drikke/forbrukere/rad-og-advarsler-til-gravide/gravide-bor-unnga-ingefaershots-og-kosttilskudd-med-ingefaer' },
+    mtGravid: { name: 'Mattilsynet – Råd til gravide (Listeria)', url: 'https://www.mattilsynet.no/mat-og-drikke/forbrukere/gravid' },
+    mtRis: { name: 'Mattilsynet – Åtvarar mot risdrikk og riskaker til barn', url: 'https://mattilsynet.no/mat-og-drikke/forbrukere/barn-og-unge/atvarar-mot-risdrikk-og-riskaker-til-barn' },
+    kkSmaaboern: { name: 'Københavns Kommune – Særlige hensyn til de mindste børn', url: 'https://bornemenuen.kk.dk/sites/default/files/2025-02/S%C3%A6rligehensyn_sma%CC%8Ab%C3%B8rn_KK.pdf' },
+    mtHonning: { name: 'Mattilsynet – Barn under ett år bør ikke spise honning', url: 'https://mattilsynet.no/advarsler' },
+    cosing: { name: 'EU-Kommissionen – CosIng (forordning 1223/2009)', url: 'https://ec.europa.eu/growth/tools-databases/cosing/' },
+    offAdditives: { name: 'Open Food Facts – EFSA-vurdering af tilsætningsstoffer', url: 'https://world.openfoodfacts.org/additives' }
+  };
+
+  // Hjælpere til Open Food Facts-tags (fx "en:honey", "en:rice-drinks").
+  function tags(p, field) {
+    const t = p && p[field + '_tags'];
+    return Array.isArray(t) ? t.map(x => String(x).toLowerCase()) : [];
+  }
+  function anyTag(p, fields, re) {
+    return fields.some(f => tags(p, f).some(t => re.test(t.replace(/^[a-z]{2}:/, ''))));
+  }
+
+  // Kostråd. Teksten gengiver kildens råd; den eneste logik er hvilke OFF-tags der matcher varen.
+  const FOOD_RULES = [
+    {
+      id: 'honning', phases: ['baby'],
+      match: p => anyTag(p, ['ingredients', 'categories'], /^honeys?$/),
+      text: 'Honning bør ikke gives til børn under 1 år.',
+      sources: [SRC.kkSmaaboern, SRC.mtHonning]
+    },
+    {
+      id: 'risdrik', phases: ['baby', 'barn'],
+      match: p => anyTag(p, ['ingredients', 'categories'], /rice-(drink|milk|cake|cracker|waffle)/),
+      text: 'Myndighederne fraråder risdrik og riskiks til børn (uorganisk arsen). Mattilsynet nævner børn under 6 år.',
+      sources: [SRC.mtRis]
+    },
+    {
+      id: 'tun', phases: ['baby', 'barn'],
+      match: p => anyTag(p, ['ingredients', 'categories'], /(^|-)tunas?($|-)/),
+      text: 'Tun og rovfisk anbefales ikke til børn under 3 år (tungmetaller).',
+      sources: [SRC.kkSmaaboern]
+    },
+    {
+      id: 'lakrids', phases: ['gravid'],
+      match: p => anyTag(p, ['ingredients', 'categories'], /(liquorice|licorice|glycyrrhiz)/),
+      text: 'Gravide rådes til at begrænse indtaget af lakrids.',
+      sources: [SRC.sundhedGravid, SRC.mtLakris]
+    },
+    {
+      id: 'koffein', phases: ['gravid'],
+      match: p => anyTag(p, ['ingredients'], /^(caffeine|coffee)$/) || anyTag(p, ['categories'], /^(coffees|energy-drinks)$/),
+      text: 'Gravide rådes til at begrænse koffein – højst 2 kopper kaffe om dagen.',
+      sources: [SRC.sstSundeVaner, SRC.sundhedGravid]
+    },
+    {
+      id: 'ingefaer', phases: ['gravid'],
+      match: p => anyTag(p, ['ingredients'], /ginger/) && anyTag(p, ['categories'], /(dietary-supplements|shots)/),
+      text: 'Gravide rådes til at undlade ingefærshots og kosttilskud med ingefær.',
+      sources: [SRC.sundhedGravid, SRC.mtIngefaer]
+    },
+    {
+      id: 'alkohol', phases: ['gravid'],
+      match: p => anyTag(p, ['categories'], /^alcoholic-beverages$/),
+      text: 'Ingen alkohol under graviditeten.',
+      sources: [SRC.sstSundeVaner]
+    },
+    {
+      id: 'raamaelk', phases: ['gravid'],
+      match: p => anyTag(p, ['labels', 'ingredients'], /(raw-milk|unpasteuri[sz]ed)/),
+      text: 'Gravide rådes til at undgå upasteuriseret mælk og oste lavet heraf (listeria).',
+      sources: [SRC.mtGravid]
+    },
+    {
+      id: 'roeget-fisk', phases: ['gravid'],
+      match: p => anyTag(p, ['categories'], /(smoked-salmons?|smoked-fish|cold-smoked|gravlax|graved)/),
+      text: 'Gravide rådes til at være opmærksomme på koldrøget og gravad fisk (listeria).',
+      sources: [SRC.mtGravid]
+    }
+  ];
+
+  const RISK_DA = { high: 'Høj risiko for overeksponering', moderate: 'Moderat risiko for overeksponering' };
+
+  // Kosmetik: split en INCI-liste i ingredienser.
+  function splitInci(text) {
+    if (!text) return [];
+    return String(text)
+      .replace(/\[[^\]]*\]/g, ' ')
+      .split(/[,;•·\n]|\s\/\s/)
+      .map(s => s.replace(/\(.*?\)/g, ' ').replace(/[*.]+$/g, '').replace(/\s+/g, ' ').trim().toUpperCase())
+      .filter(s => s.length > 1 && s.length < 120);
+  }
+
+  function evaluate(product, phase, data) {
+    const out = { phase: [], cosmetics: [], additives: [], meta: { cosingLoaded: !!(data && data.cosing), additivesLoaded: !!(data && data.additives) } };
+    if (!product) return out;
+
+    for (const r of FOOD_RULES) {
+      if (phase !== 'ingen' && r.phases.includes(phase) && r.match(product)) {
+        out.phase.push({ id: r.id, text: r.text, sources: r.sources });
+      }
+    }
+
+    // EFSA-vurderinger af tilsætningsstoffer (via Open Food Facts)
+    if (data && data.additives) {
+      const seen = new Set();
+      for (const t of tags(product, 'additives')) {
+        const a = data.additives[t];
+        if (!a || seen.has(t)) continue;
+        seen.add(t);
+        if (a.risk === 'high' || a.risk === 'moderate') {
+          out.additives.push({ id: t, text: (a.name || t.replace('en:', '').toUpperCase()) + ': ' + RISK_DA[a.risk], sources: [Object.assign({}, SRC.offAdditives, a.url ? { url: a.url } : {})] });
+        }
+      }
+    }
+
+    // EU-kosmetikregler (CosIng bilag II/III)
+    if (data && data.cosing) {
+      const names = splitInci(product.ingredients_text_da || product.ingredients_text_en || product.ingredients_text);
+      const seen = new Set();
+      for (const n of names) {
+        const ids = data.cosing.index[n];
+        if (!ids) continue;
+        for (const id of ids) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const e = data.cosing.entries[id];
+          const label = e.annex === 'II' ? 'Forbudt i kosmetik i EU (bilag II)' : 'Begrænset brug i kosmetik i EU (bilag III)';
+          out.cosmetics.push({ id: 'cosing-' + id, ingredient: n, text: n + ': ' + label + (e.ref ? ', nr. ' + e.ref : ''), conditions: e.conditions || '', sources: [SRC.cosing] });
+        }
+      }
+    }
+    return out;
+  }
+
+  const api = { PHASES, SRC, FOOD_RULES, evaluate, splitInci };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.TNRules = api;
+})(this);
