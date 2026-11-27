@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -26,6 +26,12 @@ jobs:
           python-version: '3.12'
       - name: Hent kildedata (CosIng, Open Food Facts)
         run: python scripts/build_data.py
+      - name: Gem data i repoet (så ændringer kan følges)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f data/*.json || true
+          git diff --cached --quiet || (git commit -m "Opdater kildedata [skip ci]" && git push)
       - name: Saml side
         run: |
           mkdir -p _site
