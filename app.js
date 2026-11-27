@@ -143,20 +143,47 @@
     $('reader').classList.remove('on');
     $('scanBtn').textContent = 'Scan stregkode';
   }
+  function camProblem() {
+    if (!window.isSecureContext) return 'Siden er ikke åbnet via https.';
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return 'Denne browser giver ikke adgang til kameraet (ofte en indbygget browser i en anden app). Åbn linket i Safari eller Chrome.';
+    if (!window.Html5Qrcode) return 'Scanner-biblioteket blev ikke indlæst.';
+    return '';
+  }
   $('scanBtn').addEventListener('click', async () => {
-    if (scanner) { await stopScan(); return; }
-    if (!window.Html5Qrcode) { status('Scanneren kunne ikke indlæses. Indtast stregkoden i stedet.'); return; }
-    const F = window.Html5QrcodeSupportedFormats;
-    $('reader').classList.add('on');
-    scanner = new Html5Qrcode('reader', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E], verbose: false });
-    $('scanBtn').textContent = 'Stop scanning';
-    status('Peg kameraet mod stregkoden.');
     try {
+      if (scanner) { await stopScan(); return; }
+      const problem = camProblem();
+      if (problem) { status('Kameraet kan ikke startes: ' + problem + ' Brug i stedet "tag et billede af stregkoden".'); return; }
+      const F = window.Html5QrcodeSupportedFormats;
+      $('reader').classList.add('on');
+      scanner = new Html5Qrcode('reader', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E], verbose: false });
+      $('scanBtn').textContent = 'Stop scanning';
+      status('Starter kameraet …');
       await scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => ({ width: Math.max(200, Math.min(320, Math.floor((w || 320) * 0.85))), height: Math.max(100, Math.min(160, Math.floor((h || 240) * 0.5))) }) },
         async text => { await stopScan(); $('code').value = text; lookup(text); }, () => {});
+      status('Peg kameraet mod stregkoden.');
     } catch (e) {
       await stopScan();
-      status('Kameraet kunne ikke startes (' + (e && e.message ? e.message : e) + '). Giv adgang til kameraet eller indtast stregkoden.');
+      const m = e && (e.name || e.message) ? [e.name, e.message].filter(Boolean).join(': ') : String(e);
+      status('Kameraet kunne ikke startes (' + m + '). Giv browseren adgang til kameraet, eller brug "tag et billede af stregkoden".');
+    }
+  });
+
+  $('photo').addEventListener('change', async e => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!window.Html5Qrcode) { status('Scanner-biblioteket blev ikke indlæst.'); return; }
+    status('Læser stregkoden på billedet …');
+    try {
+      await stopScan();
+      const F = window.Html5QrcodeSupportedFormats;
+      const reader = new Html5Qrcode('reader2', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E], verbose: false });
+      const text = await reader.scanFile(file, false);
+      $('code').value = text;
+      lookup(text);
+    } catch (err) {
+      status('Kunne ikke finde en stregkode på billedet. Tag billedet tæt på og skarpt, eller indtast tallene under stregkoden.');
     }
   });
 

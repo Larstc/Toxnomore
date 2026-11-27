@@ -57,15 +57,19 @@ summary{cursor:pointer;font-weight:600;min-height:28px}
 h4{margin:28px 0 4px;font-size:17px}
 footer{font-size:13px;color:var(--muted);margin-top:28px;line-height:1.5}
 footer a{color:var(--brand)}
+.photo{display:flex;align-items:center;justify-content:center;width:100%;margin-top:10px;white-space:normal;text-align:center}
 .hide{display:none!important}
+#reader2{display:none}
 @media (prefers-reduced-motion:no-preference){.card{animation:in .25s ease-out}@keyframes in{from{opacity:0;transform:translateY(6px)}}}
 </style>
 </head>
 <body>
-<header><div class="top"><div><h1>Toxnomore</h1><div class="tag">Testversion · kun eksterne kilder</div></div></div></header>
+<header><div class="top"><div><h1>Toxnomore</h1><div class="tag">Testversion 0.3 · kun eksterne kilder</div></div></div></header>
 <main>
   <div class="phases" role="group" aria-label="Livsfase" id="phases"></div>
   <button class="scan" id="scanBtn">Scan stregkode</button>
+  <label class="btn photo" for="photo">Eller tag et billede af stregkoden</label>
+  <input type="file" id="photo" accept="image/*" capture="environment" class="hide">
   <div id="reader"></div>
   <form class="row" id="codeForm" autocomplete="off">
     <input id="code" inputmode="numeric" pattern="[0-9]*" placeholder="Eller indtast stregkode" aria-label="Stregkode">
@@ -86,8 +90,9 @@ footer a{color:var(--brand)}
     <p id="dataInfo"></p>
   </footer>
 </main>
-<script src="vendor/html5-qrcode.min.js"></script>
-<script src="rules.js"></script>
-<script src="app.js"></script>
+<div id="reader2"></div>
+<script src="vendor/html5-qrcode.min.js?v=3"></script>
+<script src="rules.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
