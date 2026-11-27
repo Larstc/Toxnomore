@@ -76,7 +76,7 @@ def parse_cosing_csv(text, annex):
                     names.add(n)
         if not names:
             continue
-        cond = ' | '.join('%s: %s' % (header[ci], row[ci].strip()) for ci in cond_cols if row[ci].strip())
+        cond = ' | '.join('%s: %s' % (header[ci], re.sub(r'\s+', ' ', row[ci]).strip()) for ci in cond_cols if row[ci].strip())
         entries.append({'annex': annex, 'ref': row[ref_col].strip(), 'names': sorted(names), 'conditions': cond[:600]})
     return entries
 
