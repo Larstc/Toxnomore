@@ -107,7 +107,7 @@ def build_dictionary(local_dir=None, obf_file=None):
             tax = json.loads(fetch(OBF_INGR_URL))
         for tag, props in tax.items():
             nm = (props.get('name') or {}) if isinstance(props, dict) else {}
-            for v in (nm.get('en'), tag.split(':', 1)[-1].replace('-', ' ') if tag.startswith('en:') else None):
+            for v in ([nm['en']] if nm.get('en') else ([tag.split(':', 1)[-1].replace('-', ' ')] if tag.startswith('en:') else [])):
                 if v:
                     n = norm_name(v)
                     if 2 < len(n) < 60 and re.fullmatch(r"[A-Z0-9 ,.'\-/()+&]+", n):

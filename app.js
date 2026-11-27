@@ -336,7 +336,8 @@
       for (let L = up.length - max; L <= up.length + max; L++) {
         for (const n of dict.byLen.get(L) || []) {
           const d = lev(up, n, max);
-          if (d < bestD) { best = n; bestD = d; tie = false; } else if (d === bestD && n !== best) tie = true;
+          if (d > max) continue;
+          if (d < bestD) { best = n; bestD = d; tie = false; } else if (d === bestD && n !== best && n.replace(/[^A-Z0-9]/g, '') !== best.replace(/[^A-Z0-9]/g, '')) tie = true;
         }
       }
       if (!best || tie || bestD > max) continue;
