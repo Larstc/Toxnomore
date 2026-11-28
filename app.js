@@ -172,6 +172,13 @@
     $('reader').classList.remove('on');
     $('scanBtn').textContent = 'Scan stregkode';
   }
+  let lastRead = '';
+  function validEan(c) {
+    if (!/^\d{8}$|^\d{13}$/.test(c)) return false;
+    const d = c.split('').map(Number), last = d.pop();
+    const sum = d.reverse().reduce((a, v, i) => a + v * (i % 2 === 0 ? 3 : 1), 0);
+    return (10 - sum % 10) % 10 === last;
+  }
   function camProblem() {
     if (!window.isSecureContext) return 'Siden er ikke åbnet via https.';
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return 'Denne browser giver ikke adgang til kameraet (ofte en indbygget browser i en anden app). Åbn linket i Safari eller Chrome.';
@@ -185,11 +192,16 @@
       if (problem) { status('Kameraet kan ikke startes: ' + problem + ' Brug i stedet "tag et billede af stregkoden".'); return; }
       const F = window.Html5QrcodeSupportedFormats;
       $('reader').classList.add('on');
-      scanner = new Html5Qrcode('reader', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E], verbose: false });
+      scanner = new Html5Qrcode('reader', { formatsToSupport: [F.EAN_13, F.EAN_8], verbose: false });
       $('scanBtn').textContent = 'Stop scanning';
       status('Starter kameraet …');
       await scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => ({ width: Math.max(200, Math.min(320, Math.floor((w || 320) * 0.85))), height: Math.max(100, Math.min(160, Math.floor((h || 240) * 0.5))) }) },
-        async text => { await stopScan(); $('code').value = text; lookup(text); }, () => {});
+        async text => {
+          if (!validEan(text)) return;
+          if (text !== lastRead) { lastRead = text; return; } // kræv samme kode to gange i træk
+          lastRead = '';
+          await stopScan(); $('code').value = text; lookup(text);
+        }, () => {});
       status('Peg kameraet mod stregkoden.');
     } catch (e) {
       await stopScan();
@@ -207,7 +219,7 @@
     try {
       await stopScan();
       const F = window.Html5QrcodeSupportedFormats;
-      const reader = new Html5Qrcode('reader2', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E], verbose: false });
+      const reader = new Html5Qrcode('reader2', { formatsToSupport: [F.EAN_13, F.EAN_8], verbose: false });
       const text = await reader.scanFile(file, false);
       $('code').value = text;
       lookup(text);
